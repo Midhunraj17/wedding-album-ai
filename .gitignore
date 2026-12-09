@@ -1,0 +1,31 @@
+﻿# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# Environment variables
+.env
+.env.*
+
+# Uploaded/generated data
+backend/uploads/*
+backend/data/face_crops/*
+backend/data/thumbnails/*
+backend/database/*.db
+
+# Model weights
+backend/models/*.onnx
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

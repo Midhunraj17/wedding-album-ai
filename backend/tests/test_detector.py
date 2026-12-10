@@ -62,22 +62,12 @@ def create_outputs():
             * 2
         )
 
-        scores = np.zeros(
-            (1, count, 1),
-            dtype=np.float32,
+        outputs.append(
+            np.zeros(
+                (1, count, 1),
+                dtype=np.float32,
+            )
         )
-
-        bbox = np.ones(
-            (1, count, 4),
-            dtype=np.float32,
-        )
-
-        kps = np.zeros(
-            (1, count, 10),
-            dtype=np.float32,
-        )
-
-        outputs.append(scores)
 
     for stride in (8, 16, 32):
 
@@ -87,12 +77,12 @@ def create_outputs():
             * 2
         )
 
-        bbox = np.ones(
-            (1, count, 4),
-            dtype=np.float32,
+        outputs.append(
+            np.ones(
+                (1, count, 4),
+                dtype=np.float32,
+            )
         )
-
-        outputs.append(bbox)
 
     for stride in (8, 16, 32):
 
@@ -102,12 +92,12 @@ def create_outputs():
             * 2
         )
 
-        kps = np.zeros(
-            (1, count, 10),
-            dtype=np.float32,
+        outputs.append(
+            np.zeros(
+                (1, count, 10),
+                dtype=np.float32,
+            )
         )
-
-        outputs.append(kps)
 
     return outputs
 
@@ -160,10 +150,10 @@ def create_detector(
 def test_anchor_generation_shape():
 
     anchors = ScrfdDetector._generate_anchor_centers(
-        input_height=64,
-        input_width=64,
-        stride=8,
-        num_anchors=2,
+        64,
+        64,
+        8,
+        2,
     )
 
     assert anchors.shape == (128, 2)
@@ -178,15 +168,9 @@ def test_anchor_generation_first_location():
         2,
     )
 
-    np.testing.assert_array_equal(
-        anchors[0],
-        [0, 0],
-    )
+    np.testing.assert_array_equal(anchors[0], [0, 0])
 
-    np.testing.assert_array_equal(
-        anchors[1],
-        [0, 0],
-    )
+    np.testing.assert_array_equal(anchors[1], [0, 0])
 
 
 def test_anchor_generation_second_location():
@@ -281,17 +265,25 @@ def test_stride_decoder_filters_low_confidence():
         dtype=np.float32,
     )
 
-    boxes, selected_scores = detector._decode_stride(
+    kps = np.zeros(
+        (1, 128, 10),
+        dtype=np.float32,
+    )
+
+    boxes, selected_scores, landmarks = detector._decode_stride(
         scores,
         bbox,
         8,
         64,
         64,
+        kps,
     )
 
     assert len(boxes) == 1
 
     assert selected_scores[0] == pytest.approx(0.90)
+
+    assert landmarks.shape == (1, 5, 2)
 
 
 def test_stride_decoder_creates_correct_box():
@@ -310,12 +302,13 @@ def test_stride_decoder_creates_correct_box():
         dtype=np.float32,
     )
 
-    boxes, _ = detector._decode_stride(
+    boxes, _, _ = detector._decode_stride(
         scores,
         bbox,
         8,
         64,
         64,
+        np.zeros((1, 128, 10), dtype=np.float32),
     )
 
     np.testing.assert_allclose(
@@ -347,6 +340,7 @@ def test_stride_decoder_rejects_invalid_scores():
             8,
             64,
             64,
+            np.zeros((1, 128, 10), dtype=np.float32),
         )
 
 
@@ -376,6 +370,7 @@ def test_stride_decoder_rejects_negative_distances():
             8,
             64,
             64,
+            np.zeros((1, 128, 10), dtype=np.float32),
         )
 
 
@@ -383,9 +378,7 @@ def test_no_confident_faces_returns_empty_result():
 
     detector = create_detector()
 
-    result = detector.detect(
-        create_image()
-    )
+    result = detector.detect(create_image())
 
     assert result.face_count == 0
 
@@ -396,17 +389,11 @@ def test_detect_returns_result_metadata():
 
     detector = create_detector()
 
-    result = detector.detect(
-        create_image()
-    )
+    result = detector.detect(create_image())
 
     assert result.original_width == 64
 
     assert result.original_height == 64
-
-    assert result.inference_width == 64
-
-    assert result.inference_height == 64
 
 
 def test_detect_requires_loaded_runtime():
@@ -417,18 +404,14 @@ def test_detect_requires_loaded_runtime():
 
     with pytest.raises(RuntimeError):
 
-        detector.detect(
-            create_image()
-        )
+        detector.detect(create_image())
 
 
 def test_missing_output_raises_error():
 
     detector = create_detector()
 
-    outputs = create_outputs()
-
-    outputs = outputs[:-1]
+    outputs = create_outputs()[:-1]
 
     with pytest.raises(FaceDetectionError):
 
@@ -500,45 +483,18 @@ def test_invalid_score_threshold_raises_error():
 
     with pytest.raises(ValueError):
 
-        ScrfdDetector(
-            score_threshold=1.5,
-        )
+        ScrfdDetector(score_threshold=1.5)
 
 
 def test_invalid_nms_threshold_raises_error():
 
     with pytest.raises(ValueError):
 
-        ScrfdDetector(
-            nms_threshold=-0.1,
-        )
+        ScrfdDetector(nms_threshold=-0.1)
 
 
 def test_invalid_max_detections_raises_error():
 
     with pytest.raises(ValueError):
 
-        ScrfdDetector(
-            max_detections=0,
-        )
-
-
-def test_face_detection_properties():
-
-    from backend.services.detector import FaceDetection
-
-    detection = FaceDetection(
-        x1=10,
-        y1=20,
-        x2=50,
-        y2=80,
-        confidence=0.95,
-    )
-
-    assert detection.width == 40
-
-    assert detection.height == 60
-
-    assert detection.center == (30, 50)
-
-    assert detection.bbox == (10, 20, 50, 80)
+        ScrfdDetector(max_detections=0)

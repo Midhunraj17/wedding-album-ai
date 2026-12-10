@@ -14,6 +14,33 @@ class FaceDetectionError(Exception):
 
 
 @dataclass(frozen=True)
+class FacialLandmarks:
+
+    left_eye: tuple[float, float]
+    right_eye: tuple[float, float]
+    nose: tuple[float, float]
+    left_mouth: tuple[float, float]
+    right_mouth: tuple[float, float]
+
+    @property
+    def points(self) -> tuple[tuple[float, float], ...]:
+        return (
+            self.left_eye,
+            self.right_eye,
+            self.nose,
+            self.left_mouth,
+            self.right_mouth,
+        )
+
+    @property
+    def as_array(self) -> np.ndarray:
+        return np.asarray(
+            self.points,
+            dtype=np.float32,
+        )
+
+
+@dataclass(frozen=True)
 class FaceDetection:
 
     x1: float
@@ -22,6 +49,8 @@ class FaceDetection:
     y2: float
 
     confidence: float
+
+    landmarks: FacialLandmarks | None = None
 
     @property
     def width(self) -> float:
@@ -69,6 +98,10 @@ class ScrfdDetector:
     STRIDES = (8, 16, 32)
 
     NUM_ANCHORS = 2
+
+    NUM_LANDMARKS = 5
+
+    LANDMARK_FEATURES = 10
 
     def __init__(
         self,
@@ -119,8 +152,6 @@ class ScrfdDetector:
             )
 
     def load(self):
-        """Load the underlying ONNX model."""
-
         return self.runtime.load()
 
     @staticmethod
@@ -136,7 +167,7 @@ class ScrfdDetector:
             or input_width % stride != 0
         ):
             raise FaceDetectionError(
-                "Input dimensions must be divisible by the stride."
+                "Input dimensions must be divisible by stride."
             )
 
         height = input_height // stride
@@ -200,10 +231,8 @@ class ScrfdDetector:
 
             output = output[0]
 
-        elif output.ndim == 2:
-            pass
+        elif output.ndim != 2:
 
-        else:
             raise FaceDetectionError(
                 f"Unexpected {output_name} shape: {output.shape}"
             )
@@ -221,12 +250,13 @@ class ScrfdDetector:
 
     def _decode_stride(
         self,
-        score_output: np.ndarray,
-        bbox_output: np.ndarray,
-        stride: int,
-        input_height: int,
-        input_width: int,
-    ) -> tuple[np.ndarray, np.ndarray]:
+        score_output,
+        bbox_output,
+        stride,
+        input_height,
+        input_width,
+        landmark_output=None,
+    ):
 
         scores = self._reshape_output(
             score_output,
@@ -249,30 +279,29 @@ class ScrfdDetector:
 
         if len(scores) != len(anchor_centers):
             raise FaceDetectionError(
-                f"Score count mismatch for stride {stride}: "
-                f"{len(scores)} scores vs "
-                f"{len(anchor_centers)} anchors."
+                f"Score count mismatch at stride {stride}."
             )
 
         if len(bbox_predictions) != len(anchor_centers):
             raise FaceDetectionError(
-                f"Bounding-box count mismatch for stride {stride}."
+                f"BBox count mismatch at stride {stride}."
             )
 
-        if np.any(scores < 0.0) or np.any(scores > 1.0):
+        if np.any(scores < 0) or np.any(scores > 1):
             raise FaceDetectionError(
-                f"Scores for stride {stride} must be probabilities "
-                "between 0 and 1."
+                "SCRFD scores must be between 0 and 1."
             )
 
         candidate_indices = np.flatnonzero(
             scores >= self.score_threshold
         )
 
-        if candidate_indices.size == 0:
+        if len(candidate_indices) == 0:
+
             return (
                 np.empty((0, 4), dtype=np.float32),
                 np.empty((0,), dtype=np.float32),
+                np.empty((0, 5, 2), dtype=np.float32),
             )
 
         selected_scores = scores[candidate_indices]
@@ -281,13 +310,13 @@ class ScrfdDetector:
             candidate_indices
         ]
 
-        selected_distances = bbox_predictions[
-            candidate_indices
-        ] * stride
+        selected_distances = (
+            bbox_predictions[candidate_indices] * stride
+        )
 
         if np.any(selected_distances < 0):
             raise FaceDetectionError(
-                f"Negative bounding-box distances at stride {stride}."
+                "Negative bounding-box distances detected."
             )
 
         x1 = (
@@ -314,19 +343,53 @@ class ScrfdDetector:
             [x1, y1, x2, y2]
         ).astype(np.float32)
 
-        return boxes, selected_scores.astype(np.float32)
+        landmarks = np.empty(
+            (len(candidate_indices), 5, 2),
+            dtype=np.float32,
+        )
+
+        if landmark_output is not None:
+
+            landmark_predictions = self._reshape_output(
+                landmark_output,
+                self.LANDMARK_FEATURES,
+                f"kps_{stride}",
+            )
+
+            if len(landmark_predictions) != len(anchor_centers):
+                raise FaceDetectionError(
+                    f"Landmark count mismatch at stride {stride}."
+                )
+
+            selected_landmarks = landmark_predictions[
+                candidate_indices
+            ].reshape(-1, 5, 2)
+
+            landmarks = (
+                selected_centers[:, None, :]
+                + selected_landmarks * stride
+            )
+
+        else:
+            landmarks.fill(np.nan)
+
+        return (
+            boxes,
+            selected_scores.astype(np.float32),
+            landmarks,
+        )
 
     def _decode_outputs(
         self,
-        outputs: list[np.ndarray],
-        output_names: tuple[str, ...],
-        input_height: int,
-        input_width: int,
-    ) -> tuple[np.ndarray, np.ndarray]:
+        outputs,
+        output_names,
+        input_height,
+        input_width,
+    ):
 
         if len(outputs) != len(output_names):
             raise FaceDetectionError(
-                "Runtime output count does not match model metadata."
+                "Runtime output count mismatch."
             )
 
         output_map = dict(
@@ -340,6 +403,7 @@ class ScrfdDetector:
                 [
                     f"score_{stride}",
                     f"bbox_{stride}",
+                    f"kps_{stride}",
                 ]
             )
 
@@ -356,53 +420,57 @@ class ScrfdDetector:
 
         all_boxes = []
         all_scores = []
+        all_landmarks = []
 
         for stride in self.STRIDES:
 
-            boxes, scores = self._decode_stride(
+            boxes, scores, landmarks = self._decode_stride(
                 score_output=output_map[f"score_{stride}"],
                 bbox_output=output_map[f"bbox_{stride}"],
+                landmark_output=output_map[f"kps_{stride}"],
                 stride=stride,
                 input_height=input_height,
                 input_width=input_width,
             )
 
             if len(boxes):
+
                 all_boxes.append(boxes)
                 all_scores.append(scores)
+                all_landmarks.append(landmarks)
 
         if not all_boxes:
+
             return (
                 np.empty((0, 4), dtype=np.float32),
                 np.empty((0,), dtype=np.float32),
+                np.empty((0, 5, 2), dtype=np.float32),
             )
 
         return (
             np.concatenate(all_boxes, axis=0),
             np.concatenate(all_scores, axis=0),
+            np.concatenate(all_landmarks, axis=0),
         )
 
     def _apply_nms(
         self,
-        boxes: np.ndarray,
-        scores: np.ndarray,
-    ) -> np.ndarray:
+        boxes,
+        scores,
+    ):
 
         if len(boxes) == 0:
             return np.empty((0,), dtype=np.int64)
 
-        xywh_boxes = []
-
-        for x1, y1, x2, y2 in boxes:
-
-            xywh_boxes.append(
-                [
-                    float(x1),
-                    float(y1),
-                    float(x2 - x1),
-                    float(y2 - y1),
-                ]
-            )
+        xywh_boxes = [
+            [
+                float(x1),
+                float(y1),
+                float(x2 - x1),
+                float(y2 - y1),
+            ]
+            for x1, y1, x2, y2 in boxes
+        ]
 
         indices = cv2.dnn.NMSBoxes(
             xywh_boxes,
@@ -418,6 +486,43 @@ class ScrfdDetector:
             indices,
             dtype=np.int64,
         ).reshape(-1)
+
+    @staticmethod
+    def _create_landmarks(
+        points: np.ndarray,
+        original_width: int,
+        original_height: int,
+    ) -> FacialLandmarks | None:
+
+        if points.shape != (5, 2):
+            raise FaceDetectionError(
+                "Expected exactly five facial landmarks."
+            )
+
+        if not np.isfinite(points).all():
+            return None
+
+        points = points.copy()
+
+        points[:, 0] = np.clip(
+            points[:, 0],
+            0,
+            original_width,
+        )
+
+        points[:, 1] = np.clip(
+            points[:, 1],
+            0,
+            original_height,
+        )
+
+        return FacialLandmarks(
+            left_eye=tuple(map(float, points[0])),
+            right_eye=tuple(map(float, points[1])),
+            nose=tuple(map(float, points[2])),
+            left_mouth=tuple(map(float, points[3])),
+            right_mouth=tuple(map(float, points[4])),
+        )
 
     def detect(
         self,
@@ -439,7 +544,7 @@ class ScrfdDetector:
 
         metadata = self.runtime.get_metadata()
 
-        boxes, scores = self._decode_outputs(
+        boxes, scores, landmarks = self._decode_outputs(
             outputs=outputs,
             output_names=metadata.output_names,
             input_height=preprocessed.input_height,
@@ -463,26 +568,28 @@ class ScrfdDetector:
 
         boxes = boxes[keep_indices]
         scores = scores[keep_indices]
+        landmarks = landmarks[keep_indices]
 
-        # Sort by confidence, highest first.
-        order = np.argsort(
-            scores
-        )[::-1]
+        order = np.argsort(scores)[::-1]
 
         order = order[:self.max_detections]
 
         boxes = boxes[order]
         scores = scores[order]
+        landmarks = landmarks[order]
 
         scale = preprocessed.scale
 
         detections = []
 
-        for box, score in zip(boxes, scores):
+        for box, score, landmark_points in zip(
+            boxes,
+            scores,
+            landmarks,
+        ):
 
             x1, y1, x2, y2 = box
 
-            # Restore coordinates to original image.
             x1 = (
                 x1 - preprocessed.pad_left
             ) / scale
@@ -499,25 +606,41 @@ class ScrfdDetector:
                 y2 - preprocessed.pad_top
             ) / scale
 
-            # Clip to original image boundaries.
-            x1 = float(
-                np.clip(x1, 0, preprocessed.original_width)
-            )
+            x1 = float(np.clip(
+                x1, 0, preprocessed.original_width
+            ))
 
-            y1 = float(
-                np.clip(y1, 0, preprocessed.original_height)
-            )
+            y1 = float(np.clip(
+                y1, 0, preprocessed.original_height
+            ))
 
-            x2 = float(
-                np.clip(x2, 0, preprocessed.original_width)
-            )
+            x2 = float(np.clip(
+                x2, 0, preprocessed.original_width
+            ))
 
-            y2 = float(
-                np.clip(y2, 0, preprocessed.original_height)
-            )
+            y2 = float(np.clip(
+                y2, 0, preprocessed.original_height
+            ))
 
             if x2 <= x1 or y2 <= y1:
                 continue
+
+            original_landmarks = (
+                landmark_points
+                - np.array(
+                    [
+                        preprocessed.pad_left,
+                        preprocessed.pad_top,
+                    ],
+                    dtype=np.float32,
+                )
+            ) / scale
+
+            facial_landmarks = self._create_landmarks(
+                original_landmarks,
+                preprocessed.original_width,
+                preprocessed.original_height,
+            )
 
             detections.append(
                 FaceDetection(
@@ -526,6 +649,7 @@ class ScrfdDetector:
                     x2=x2,
                     y2=y2,
                     confidence=float(score),
+                    landmarks=facial_landmarks,
                 )
             )
 

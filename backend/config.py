@@ -155,6 +155,16 @@ class Settings(BaseSettings):
         gt=0,
     )
 
+    # ArcFace preprocessing
+    arcface_color_order: str = "BGR"
+
+    arcface_pixel_mean: float = 127.5
+
+    arcface_pixel_std: float = Field(
+        default=127.5,
+        gt=0,
+    )
+
     # CPU configuration
     inference_device: str = "cpu"
 

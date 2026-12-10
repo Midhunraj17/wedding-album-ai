@@ -71,6 +71,11 @@ class Settings(BaseSettings):
         ]
     )
 
+    max_image_pixels: int = Field(
+        default=80_000_000,
+        gt=0,
+    )
+
     # Face recognition
     face_embedding_dimension: int = 512
 
@@ -105,6 +110,20 @@ class Settings(BaseSettings):
     )
 
     scrfd_cpu_threads: int = Field(default=4, gt=0)
+
+    # SCRFD preprocessing
+    scrfd_pixel_mean: float = 127.5
+
+    scrfd_pixel_std: float = Field(
+        default=128.0,
+        gt=0,
+    )
+
+    scrfd_padding_value: int = Field(
+        default=0,
+        ge=0,
+        le=255,
+    )
 
     # CPU configuration
     inference_device: str = "cpu"

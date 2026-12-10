@@ -13,27 +13,6 @@ class ImagePreprocessingError(Exception):
 
 @dataclass(frozen=True)
 class PreprocessedImage:
-    """
-    Preprocessed image ready for SCRFD inference.
-
-    tensor:
-        Normalized float32 NCHW tensor.
-
-    original_width / original_height:
-        Dimensions before resizing.
-
-    resized_width / resized_height:
-        Dimensions after aspect-ratio-preserving resizing.
-
-    scale:
-        Uniform resize scale applied to the original image.
-
-    pad_left / pad_top:
-        Padding offsets applied to the resized image.
-
-    input_width / input_height:
-        Final model input dimensions.
-    """
 
     tensor: np.ndarray
 
@@ -95,7 +74,7 @@ class ImagePreprocessor:
 
         self._validate_configuration()
 
-    def _validate_configuration(self) -> None:
+    def _validate_configuration(self):
 
         if self.input_width <= 0 or self.input_height <= 0:
             raise ValueError(
@@ -108,14 +87,10 @@ class ImagePreprocessor:
             )
 
         if not np.isfinite(self.pixel_mean):
-            raise ValueError(
-                "Pixel mean must be finite."
-            )
+            raise ValueError("Pixel mean must be finite.")
 
         if not np.isfinite(self.pixel_std):
-            raise ValueError(
-                "Pixel standard deviation must be finite."
-            )
+            raise ValueError("Pixel standard deviation must be finite.")
 
         if not 0 <= self.padding_value <= 255:
             raise ValueError(
@@ -126,9 +101,6 @@ class ImagePreprocessor:
         self,
         loaded_image: LoadedImage,
     ) -> PreprocessedImage:
-        """
-        Convert a LoadedImage into an SCRFD-compatible tensor.
-        """
 
         if not isinstance(loaded_image, LoadedImage):
             raise TypeError(
@@ -157,7 +129,7 @@ class ImagePreprocessor:
             loaded_image.width,
         ):
             raise ImagePreprocessingError(
-                "Image dimensions do not match LoadedImage metadata."
+                "Image dimensions do not match metadata."
             )
 
         original_height, original_width = image.shape[:2]
@@ -167,7 +139,7 @@ class ImagePreprocessor:
                 "Image dimensions must be greater than zero."
             )
 
-        # 1. Calculate uniform aspect-ratio-preserving scale.
+        # Preserve aspect ratio.
         scale = min(
             self.input_width / original_width,
             self.input_height / original_height,
@@ -178,7 +150,6 @@ class ImagePreprocessor:
                 "Calculated resize scale is invalid."
             )
 
-        # 2. Calculate resized dimensions.
         resized_width = max(
             1,
             min(
@@ -195,7 +166,6 @@ class ImagePreprocessor:
             ),
         )
 
-        # 3. Resize using suitable interpolation.
         interpolation = (
             cv2.INTER_AREA
             if scale < 1.0
@@ -203,6 +173,7 @@ class ImagePreprocessor:
         )
 
         try:
+
             resized_rgb = cv2.resize(
                 image,
                 (resized_width, resized_height),
@@ -214,13 +185,8 @@ class ImagePreprocessor:
                 f"Image resizing failed: {exc}"
             ) from exc
 
-        # 4. Convert RGB to BGR.
-        resized_bgr = cv2.cvtColor(
-            resized_rgb,
-            cv2.COLOR_RGB2BGR,
-        )
-
-        # 5. Create fixed-size canvas.
+        # LoadedImage is already RGB.
+        # SCRFD reference preprocessing expects RGB.
         canvas = np.full(
             (
                 self.input_height,
@@ -231,32 +197,25 @@ class ImagePreprocessor:
             dtype=np.uint8,
         )
 
-        # 6. Top-left aligned placement.
         pad_left = 0
         pad_top = 0
 
         canvas[
             pad_top:pad_top + resized_height,
             pad_left:pad_left + resized_width,
-        ] = resized_bgr
+        ] = resized_rgb
 
-        # 7. Convert pixels to float32.
-        float_image = canvas.astype(
-            np.float32
-        )
+        float_image = canvas.astype(np.float32)
 
-        # 8. Normalize pixels.
         normalized = (
             float_image - self.pixel_mean
         ) / self.pixel_std
 
-        # 9. Convert HWC to CHW.
         chw_image = np.transpose(
             normalized,
             (2, 0, 1),
         )
 
-        # 10. Add batch dimension: CHW -> NCHW.
         tensor = np.expand_dims(
             chw_image,
             axis=0,
@@ -269,7 +228,7 @@ class ImagePreprocessor:
 
         if not np.isfinite(tensor).all():
             raise ImagePreprocessingError(
-                "Preprocessed tensor contains NaN or infinite values."
+                "Tensor contains NaN or infinite values."
             )
 
         return PreprocessedImage(

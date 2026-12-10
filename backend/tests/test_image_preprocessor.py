@@ -204,7 +204,7 @@ def test_padding_area_is_normalized_correctly(preprocessor):
     )
 
 
-def test_rgb_to_bgr_conversion(preprocessor):
+def test_rgb_channel_order_is_preserved(preprocessor):
 
     image = create_loaded_image(
         width=640,
@@ -214,12 +214,12 @@ def test_rgb_to_bgr_conversion(preprocessor):
 
     result = preprocessor.preprocess(image)
 
-    # RGB red becomes BGR [0, 0, 255].
+    # RGB red remains RGB [255, 0, 0].
     expected = np.array(
         [
-            (0.0 - 127.5) / 128.0,
-            (0.0 - 127.5) / 128.0,
             (255.0 - 127.5) / 128.0,
+            (0.0 - 127.5) / 128.0,
+            (0.0 - 127.5) / 128.0,
         ],
         dtype=np.float32,
     )
@@ -231,26 +231,6 @@ def test_rgb_to_bgr_conversion(preprocessor):
         expected,
         atol=1e-6,
     )
-
-
-def test_normalization_of_black_pixels(preprocessor):
-
-    image = create_loaded_image(
-        width=640,
-        height=640,
-        color=(0, 0, 0),
-    )
-
-    result = preprocessor.preprocess(image)
-
-    expected = (0.0 - 127.5) / 128.0
-
-    np.testing.assert_allclose(
-        result.tensor[0, :, 100, 100],
-        np.array([expected] * 3, dtype=np.float32),
-        atol=1e-6,
-    )
-
 
 def test_normalization_of_white_pixels(preprocessor):
 

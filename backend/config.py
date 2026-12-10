@@ -41,7 +41,6 @@ class Settings(BaseSettings):
     backend_dir: Path = PROJECT_ROOT / "backend"
 
     upload_dir: Path = PROJECT_ROOT / "backend" / "uploads"
-
     data_dir: Path = PROJECT_ROOT / "backend" / "data"
 
     face_crops_dir: Path = (
@@ -77,10 +76,12 @@ class Settings(BaseSettings):
     )
 
     # Face recognition
-    face_embedding_dimension: int = 512
+    face_embedding_dimension: int = Field(
+        default=512,
+        gt=0,
+    )
 
     face_detection_model: str = "scrfd"
-
     face_recognition_model: str = "arcface"
 
     # SCRFD configuration
@@ -94,7 +95,6 @@ class Settings(BaseSettings):
     )
 
     scrfd_input_width: int = Field(default=640, gt=0)
-
     scrfd_input_height: int = Field(default=640, gt=0)
 
     scrfd_score_threshold: float = Field(
@@ -123,6 +123,36 @@ class Settings(BaseSettings):
         default=0,
         ge=0,
         le=255,
+    )
+
+    # ArcFace configuration
+    arcface_model_name: str = "arcface_r100"
+
+    arcface_model_path: Path = (
+        PROJECT_ROOT
+        / "backend"
+        / "models"
+        / "arcface_r100.onnx"
+    )
+
+    arcface_input_width: int = Field(
+        default=112,
+        gt=0,
+    )
+
+    arcface_input_height: int = Field(
+        default=112,
+        gt=0,
+    )
+
+    arcface_embedding_dimension: int = Field(
+        default=512,
+        gt=0,
+    )
+
+    arcface_cpu_threads: int = Field(
+        default=4,
+        gt=0,
     )
 
     # CPU configuration
